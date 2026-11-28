@@ -15,3 +15,6 @@ html,body{width:100%;height:100%;overflow:hidden;overscroll-behavior:none;touch-
 
 /* v9.3: countdown above image */
 #countdown{height:4px;flex:0 0 4px;background:#26394e;overflow:hidden}#countdownFill{height:100%;width:100%;background:#38bdf8;transform-origin:left center;transform:scaleX(1)}
+
+/* v9.5: ranking available at every screen width */
+#openRanking{display:inline-block}#rankingDialog .rank-item{grid-template-columns:34px minmax(0,1fr) auto}#rankingDialog .rank-points{grid-column:3;text-align:right}#rankingDialog .rank-time{grid-column:2 / 4}#rankingDialog .dialog-scroll{min-height:0;overflow-y:auto}#rankingSide{min-height:0} 

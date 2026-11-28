@@ -64,7 +64,20 @@ function choose(index,manual=true){
 }
 function move(delta,manual=true){const i=slides.findIndex(x=>x.id===(selected||current)?.id);choose(i<0?0:i+delta,manual)}
 async function refresh(){if(busy)return;busy=true;try{const rows=await rpc('hent_offentligt_slideshow');slides=rows;prune();ready=true;if((current&&!slides.some(x=>x.id===current.id))||(selected&&!slides.some(x=>x.id===selected.id)))clear();controls();if(!current&&!pending&&slides.length)void show(Math.max(0,slides.findIndex(x=>x.id===selected?.id)))}catch(e){ready=false;clear();for(const e of cache.values())URL.revokeObjectURL(e.url);cache.clear();error(e)}finally{busy=false}}
-async function ranking(){try{const rows=await rpc('hent_slideshow_rangliste');const list=$('rankingList');list.replaceChildren();if(!rows.length){const p=document.createElement('p');p.className='rank-empty';p.textContent='Venter på afleverede hold…';list.append(p)}rows.forEach((t,i)=>{const row=document.createElement('div');row.className='rank-item';const sec=Number(t.sekunder)||0;for(const [cls,value] of [['rank-place',(i+1)+'.'],['rank-name',t.navn],['rank-points',t.point+' p'],['rank-time',Math.floor(sec/60)+' min '+sec%60+' sek']]){const span=document.createElement('span');span.className=cls;span.textContent=value;row.append(span)}list.append(row)});$('rankingMobile').replaceChildren(...Array.from(list.children,node=>node.cloneNode(true)))}catch(e){for(const id of ['rankingList','rankingMobile']){const p=document.createElement('p');p.className='rank-empty';p.textContent='Ranglisten kunne ikke hentes: '+e.message;$(id).replaceChildren(p)}}}
+let rankingBusy=false, rankingSnapshot=null;
+function renderRanking(target,rows){
+ const fragment=document.createDocumentFragment();
+ if(!rows.length){const p=document.createElement('p');p.className='rank-empty';p.textContent='Venter på afleverede hold…';fragment.append(p)}
+ rows.forEach((t,i)=>{const row=document.createElement('div');row.className='rank-item';const sec=Number(t.sekunder)||0;for(const [cls,value] of [['rank-place',(i+1)+'.'],['rank-name',t.navn],['rank-points',t.point+' p'],['rank-time',Math.floor(sec/60)+' min '+sec%60+' sek']]){const span=document.createElement('span');span.className=cls;span.textContent=value;row.append(span)}fragment.append(row)});
+ const top=target.scrollTop;target.replaceChildren(fragment);target.scrollTop=top;
+}
+async function ranking(){
+ if(rankingBusy)return;rankingBusy=true;
+ try{const rows=await rpc('hent_slideshow_rangliste');if(!Array.isArray(rows))throw Error('Uventet svar fra Supabase');const snapshot=JSON.stringify(rows);
+ if(snapshot!==rankingSnapshot){renderRanking($('rankingList'),rows);renderRanking($('rankingMobile'),rows);rankingSnapshot=snapshot}
+ $('openRanking').textContent='🏆 Se rangliste ('+rows.length+')';
+ }catch(e){console.error('Rangliste:',e);if(rankingSnapshot===null){for(const id of ['rankingList','rankingMobile']){const p=document.createElement('p');p.className='rank-empty';p.textContent='Ranglisten kunne ikke hentes: '+e.message;$(id).replaceChildren(p)}}}finally{rankingBusy=false}
+}
 $('prev').onclick=()=>move(-1);$('next').onclick=()=>move(1);$('play').onclick=()=>{playing=!playing;if(!playing)stopPreload();clock=performance.now();controls()};$('seek').oninput=()=>choose(Number($('seek').value)-1);
 document.addEventListener('keydown',e=>{if($('rankingDialog').open||['INPUT','BUTTON'].includes(e.target.tagName))return;if(e.key==='ArrowLeft'||e.key==='ArrowRight'){e.preventDefault();move(e.key==='ArrowLeft'?-1:1)}});
 $('fullscreen').onclick=async()=>{try{if(document.fullscreenElement)await document.exitFullscreen();else await document.documentElement.requestFullscreen()}catch(e){error(e)}};if(!document.documentElement.requestFullscreen)$('fullscreen').hidden=true;
@@ -84,7 +97,7 @@ const dialog=$('rankingDialog');
 $('openRanking').onclick=()=>{dialog.showModal();stopPreload();void ranking()};
 $('closeRanking').onclick=()=>dialog.close();
 dialog.addEventListener('close',()=>{clock=performance.now()});
-matchMedia('(max-width: 760px)').addEventListener('change',e=>{if(!e.matches&&dialog.open)dialog.close()});
+
 
 // Prevent browser pinch gestures where supported; leave ranking scrolling and slider intact.
 for(const type of ['gesturestart','gesturechange','gestureend']) document.addEventListener(type,e=>{if(e.cancelable)e.preventDefault()},{passive:false});
