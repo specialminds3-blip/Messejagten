@@ -14,7 +14,7 @@ async function loadEntry(item,signal){
  try{const image=new Image();image.src=objectURL;await image.decode();if(signal.aborted||!slides.some(x=>x.id===item.id&&x.billede_sti===item.billede_sti))throw Error('Afbrudt');const entry={url:objectURL,path:item.billede_sti};cache.set(item.id,entry);trimCache();return entry}catch(e){URL.revokeObjectURL(objectURL);throw e}
 }
 function warm(){
- if(!playing||!ready||pending||!current||slides.length<2||$('rankingDialog').open||performance.now()<retryAfter)return;
+ if(!playing||!ready||pending||!current||slides.length<2||($('rankingDialog').open||$('teamDialog').open)||performance.now()<retryAfter)return;
  const i=slides.findIndex(x=>x.id===current.id),item=slides[(i+1)%slides.length];
  if(cache.get(item.id)?.path===item.billede_sti||preload?.item.id===item.id)return;
  stopPreload();const controller=new AbortController(), job={item,controller};preload=job;
@@ -63,28 +63,39 @@ function choose(index,manual=true){
  if(manual){$('status').textContent='Indlæser valgt billede…';delay=setTimeout(load,100)}else load();
 }
 function move(delta,manual=true){const i=slides.findIndex(x=>x.id===(selected||current)?.id);choose(i<0?0:i+delta,manual)}
-async function refresh(){if(busy)return;busy=true;try{const rows=await rpc('hent_offentligt_slideshow');slides=rows;prune();ready=true;if((current&&!slides.some(x=>x.id===current.id))||(selected&&!slides.some(x=>x.id===selected.id)))clear();controls();if(!current&&!pending&&slides.length)void show(Math.max(0,slides.findIndex(x=>x.id===selected?.id)))}catch(e){ready=false;clear();for(const e of cache.values())URL.revokeObjectURL(e.url);cache.clear();error(e)}finally{busy=false}}
-let rankingBusy=false, rankingSnapshot=null;
+async function refresh(){if(busy)return;busy=true;try{const rows=await rpc('hent_offentligt_slideshow');const oldTeam=teamItems().map(x=>x.id+':'+x.billede_sti).join('|');slides=rows;prune();ready=true;redrawRanking();if($('teamDialog').open&&oldTeam!==teamItems().map(x=>x.id+':'+x.billede_sti).join('|'))void showTeam(0);if((current&&!slides.some(x=>x.id===current.id))||(selected&&!slides.some(x=>x.id===selected.id)))clear();controls();if(!current&&!pending&&slides.length)void show(Math.max(0,slides.findIndex(x=>x.id===selected?.id)))}catch(e){ready=false;clear();if($('teamDialog').open){resetTeam();$('teamStatus').textContent='Billeder midlertidigt utilgængelige';}slides=[];redrawRanking();for(const e of cache.values())URL.revokeObjectURL(e.url);cache.clear();error(e)}finally{busy=false}}
+let rankingBusy=false, rankingSnapshot=null, rankRows=[];
 function renderRanking(target,rows){
- const fragment=document.createDocumentFragment();
- if(!rows.length){const p=document.createElement('p');p.className='rank-empty';p.textContent='Venter på afleverede hold…';fragment.append(p)}
- rows.forEach((t,i)=>{const row=document.createElement('div');row.className='rank-item';const sec=Number(t.sekunder)||0;for(const [cls,value] of [['rank-place',(i+1)+'.'],['rank-name',t.navn],['rank-points',t.point+' p'],['rank-time',Math.floor(sec/60)+' min '+sec%60+' sek']]){const span=document.createElement('span');span.className=cls;span.textContent=value;row.append(span)}fragment.append(row)});
- const top=target.scrollTop;target.replaceChildren(fragment);target.scrollTop=top;
+ const top=target.scrollTop; const fragment=document.createDocumentFragment();
+ if(!rows.length){const p=document.createElement('p');p.textContent='Ingen afleverede hold';fragment.append(p)}
+ rows.forEach((t,i)=>{const row=document.createElement('div');row.className='rank-item rank96';const sec=Number(t.sekunder)||0;
+ const place=document.createElement('span');place.className='rank-place';place.textContent=(i+1)+'.';
+ const name=document.createElement('span');name.className='rank-name';name.textContent=t.navn;
+ const pts=document.createElement('span');pts.className='rank-points';pts.textContent=t.point+' p';
+ const time=document.createElement('span');time.className='rank-time';time.textContent=Math.floor(sec/60)+' min '+sec%60+' sek';
+ row.append(place,name,pts,time);
+ const count=slides.filter(x=>x.team===t.navn).length;
+ if(count&&rows.filter(x=>x.navn===t.navn).length===1){const btn=document.createElement('button');btn.className='rank-photo';btn.textContent='📷 Se billeder ('+count+')';btn.onclick=()=>openTeam(t.navn);row.append(btn);row.onclick=e=>{if(e.target!==btn)openTeam(t.navn)};row.classList.add('has-photos')}
+ fragment.append(row)});target.replaceChildren(fragment);target.scrollTop=top;
 }
-async function ranking(){
- if(rankingBusy)return;rankingBusy=true;
- try{const rows=await rpc('hent_slideshow_rangliste');if(!Array.isArray(rows))throw Error('Uventet svar fra Supabase');const snapshot=JSON.stringify(rows);
- if(snapshot!==rankingSnapshot){renderRanking($('rankingList'),rows);renderRanking($('rankingMobile'),rows);rankingSnapshot=snapshot}
- $('openRanking').textContent='🏆 Se rangliste ('+rows.length+')';
- }catch(e){console.error('Rangliste:',e);if(rankingSnapshot===null){for(const id of ['rankingList','rankingMobile']){const p=document.createElement('p');p.className='rank-empty';p.textContent='Ranglisten kunne ikke hentes: '+e.message;$(id).replaceChildren(p)}}}finally{rankingBusy=false}
-}
+function redrawRanking(){if(!rankRows.length&&rankingSnapshot===null)return;const snapshot=JSON.stringify([rankRows,slides.map(x=>[x.id,x.team])]);if(snapshot===rankingSnapshot)return;renderRanking($('rankingList'),rankRows);renderRanking($('rankingMobile'),rankRows);rankingSnapshot=snapshot;}
+async function ranking(){if(rankingBusy)return;rankingBusy=true;try{const rows=await rpc('hent_slideshow_rangliste');if(!Array.isArray(rows))throw Error('Uventet svar');rankRows=rows;$('openRanking').textContent='🏆 Se rangliste ('+rows.length+')';redrawRanking();}catch(e){console.error('Rangliste:',e);if(!rankRows.length)for(const id of ['rankingList','rankingMobile'])$(id).textContent='Ranglisten kunne ikke hentes: '+e.message}finally{rankingBusy=false}}
+let teamName=null,teamIndex=0,teamPlaying=true,teamAbort=null,teamTimer=null,teamRun=0,teamURL=null;
+const teamItems=()=>slides.filter(x=>x.team===teamName);
+function resetTeam(){clearTimeout(teamTimer);teamAbort?.abort();teamRun++;if(teamURL){URL.revokeObjectURL(teamURL);teamURL=null}$('teamPhoto').removeAttribute('src')}
+function scheduleTeam(){clearTimeout(teamTimer);if(teamPlaying&&teamItems().length>1&&$('teamDialog').open)teamTimer=setTimeout(()=>void showTeam(teamIndex+1),5000)}
+async function showTeam(i){resetTeam();const items=teamItems();if(!items.length){$('teamStatus').textContent='Ingen synlige billeder';$('teamCounter').textContent='0 / 0';return}teamIndex=((i%items.length)+items.length)%items.length;const item=items[teamIndex],run=teamRun;const c=new AbortController();teamAbort=c;$('teamCounter').textContent=(teamIndex+1)+' / '+items.length;$('teamTask').textContent=item.task;$('teamStatus').textContent='Indlæser…';const timeout=setTimeout(()=>c.abort(),20000);try{const entry=await loadEntry(item,c.signal);if(run!==teamRun||c.signal.aborted||!$('teamDialog').open)return;$('teamPhoto').src=entry.url;$('teamStatus').textContent='';scheduleTeam()}catch(e){if(run===teamRun)$('teamStatus').textContent='Billedet kunne ikke hentes. Prøv næste.'}finally{clearTimeout(timeout)}}
+function openTeam(name){teamName=name;teamPlaying=true;$('teamTitle').textContent=name;$('teamPlay').textContent='⏸ Pause';stopPreload();if(!$('teamDialog').open)$('teamDialog').showModal();void showTeam(0)}
+$('closeTeam').onclick=()=>$('teamDialog').close();$('teamDialog').addEventListener('close',()=>{resetTeam();teamName=null;clock=performance.now()});
+function teamMove(d){teamPlaying=false;$('teamPlay').textContent='▶ Afspil';void showTeam(teamIndex+d)}
+$('teamPrev').onclick=()=>teamMove(-1);$('teamNext').onclick=()=>teamMove(1);$('teamPlay').onclick=()=>{teamPlaying=!teamPlaying;$('teamPlay').textContent=teamPlaying?'⏸ Pause':'▶ Afspil';scheduleTeam()};
 $('prev').onclick=()=>move(-1);$('next').onclick=()=>move(1);$('play').onclick=()=>{playing=!playing;if(!playing)stopPreload();clock=performance.now();controls()};$('seek').oninput=()=>choose(Number($('seek').value)-1);
-document.addEventListener('keydown',e=>{if($('rankingDialog').open||['INPUT','BUTTON'].includes(e.target.tagName))return;if(e.key==='ArrowLeft'||e.key==='ArrowRight'){e.preventDefault();move(e.key==='ArrowLeft'?-1:1)}});
+document.addEventListener('keydown',e=>{if($('rankingDialog').open||$('teamDialog').open||['INPUT','BUTTON'].includes(e.target.tagName))return;if(e.key==='ArrowLeft'||e.key==='ArrowRight'){e.preventDefault();move(e.key==='ArrowLeft'?-1:1)}});
 $('fullscreen').onclick=async()=>{try{if(document.fullscreenElement)await document.exitFullscreen();else await document.documentElement.requestFullscreen()}catch(e){error(e)}};if(!document.documentElement.requestFullscreen)$('fullscreen').hidden=true;
 controls();void refresh();void ranking();setInterval(refresh,3000);setInterval(ranking,15000);function tick(now){
  const elapsed=Math.max(0,now-clock);clock=now;
  warm();
- if(playing&&!$('rankingDialog').open&&ready&&!pending&&slides.length>1){
+ if(playing&&!$('rankingDialog').open&&!$('teamDialog').open&&ready&&!pending&&slides.length>1){
   remaining=Math.max(0,remaining-elapsed);
   if(remaining===0)move(1,false);
  }
