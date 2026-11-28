@@ -2,25 +2,58 @@
 const BASE='https://okpjptrfelurdhozcwgm.supabase.co',KEY='sb_publishable_hoV9qSssWgGZflf5F12C0Q_T_R1xLAE';
 const $=id=>document.getElementById(id);
 let slides=[],current=null,front=0,playing=true,ready=false,serial=0,pending=null,busy=false,lastShown=0,selected=null,delay=null;
-async function req(path,body={}){const r=await fetch(BASE+path,{method:'POST',headers:{apikey:KEY,'Content-Type':'application/json'},body:JSON.stringify(body),cache:'no-store'});const d=await r.json();if(!r.ok)throw Error(d.message||d.error||'HTTP '+r.status);return d}
+let active=null; const cache=new Map();
+function cancel(){if(active)active.abort();active=null}
+function prune(){for(const [id,entry] of cache){if(!slides.some(x=>x.id===id&&x.billede_sti===entry.path)){URL.revokeObjectURL(entry.url);cache.delete(id)}}}
+async function req(path,body={},signal){const r=await fetch(BASE+path,{method:'POST',headers:{apikey:KEY,'Content-Type':'application/json'},body:JSON.stringify(body),cache:'no-store',signal});const d=await r.json();if(!r.ok)throw Error(d.message||d.error||'HTTP '+r.status);return d}
 const rpc=name=>req('/rest/v1/rpc/'+name);
 function error(e){$('status').textContent='Opdatering: '+e.message}
-async function signed(path){const d=await req('/storage/v1/object/sign/messejagt-billeder/'+path.split('/').map(encodeURIComponent).join('/'),{expiresIn:120});if(!d.signedURL)throw Error('Billedlink mangler');return d.signedURL.startsWith('http')?d.signedURL:BASE+(d.signedURL.startsWith('/storage/v1/')?d.signedURL:'/storage/v1/'+d.signedURL.replace(/^\/+/,''))}
+async function signed(path,signal){const d=await req('/storage/v1/object/sign/messejagt-billeder/'+path.split('/').map(encodeURIComponent).join('/'),{expiresIn:120},signal);if(!d.signedURL)throw Error('Billedlink mangler');return d.signedURL.startsWith('http')?d.signedURL:BASE+(d.signedURL.startsWith('/storage/v1/')?d.signedURL:'/storage/v1/'+d.signedURL.replace(/^\/+/,''))}
 function controls(){const i=slides.findIndex(x=>x.id===(selected||current)?.id);$('counter').textContent=(i+1)+' / '+slides.length;$('seek').max=Math.max(1,slides.length);$('seek').value=Math.max(1,i+1);for(const id of ['prev','next','seek'])$(id).disabled=!ready||!slides.length;$('play').textContent=playing?'⏸ Pause':'▶ Afspil';$('play').setAttribute('aria-pressed',String(!playing))}
-function clear(){serial++;clearTimeout(delay);delay=null;selected=null;pending=null;current=null;for(const id of ['slideA','slideB']){const img=$(id);img.classList.remove('visible');img.removeAttribute('src');img.style.visibility='hidden'}$('groupCaption').hidden=true;$('teamName').textContent='';$('taskName').textContent='';$('waiting').hidden=false;controls()}
-async function show(index){if(!ready||!slides.length)return;const item=slides[(index+slides.length)%slides.length],run=++serial;pending=item;selected=item;controls();try{const url=await signed(item.billede_sti);if(run!==serial)return;const pre=new Image();await new Promise((resolve,reject)=>{const timer=setTimeout(()=>reject(Error('Billedet tog for lang tid')),12000);pre.onload=()=>{clearTimeout(timer);resolve()};pre.onerror=()=>{clearTimeout(timer);reject(Error('Billedet kunne ikke indlæses'))};pre.src=url});if(run!==serial||!ready||!slides.some(x=>x.id===item.id))return;const img=$('slide'+(front?'A':'B')),old=$('slide'+(front?'B':'A'));img.src=url;img.style.visibility='';img.classList.add('visible');old.classList.remove('visible');front=1-front;current=item;$('groupCaption').textContent=item.team;$('groupCaption').hidden=String(item.task).trim().toLocaleLowerCase('da-DK')!=='gruppebillede';$('teamName').textContent=item.team;$('taskName').textContent=item.task;$('waiting').hidden=true;$('status').textContent='';lastShown=Date.now();controls()}catch(e){if(run===serial)error(e)}finally{if(run===serial)pending=null}}
+function clear(){cancel();serial++;clearTimeout(delay);delay=null;selected=null;pending=null;current=null;for(const id of ['slideA','slideB']){const img=$(id);img.classList.remove('visible');img.removeAttribute('src');img.style.visibility='hidden'}$('groupCaption').hidden=true;$('teamName').textContent='';$('taskName').textContent='';$('waiting').hidden=false;controls()}
+async function show(index){
+ if(!ready||!slides.length)return;
+ cancel();const controller=new AbortController();active=controller;
+ const item=slides[(index+slides.length)%slides.length],run=++serial;
+ pending=item;selected=item;controls();$('status').textContent='Indlæser billede…';
+ const timer=setTimeout(()=>controller.abort(),20000);
+ let temporary=null;
+ try{
+  let entry=cache.get(item.id);
+  if(!entry||entry.path!==item.billede_sti){
+   const url=await signed(item.billede_sti,controller.signal);
+   const response=await fetch(url,{signal:controller.signal});
+   if(!response.ok)throw Error('Billedserver: HTTP '+response.status);
+   const blob=await response.blob();
+   if(run!==serial||controller.signal.aborted)return;
+   temporary=URL.createObjectURL(blob);
+   entry={url:temporary,path:item.billede_sti};
+  }
+  const pre=new Image();pre.src=entry.url;
+  await Promise.race([pre.decode(),new Promise((_,reject)=>{if(controller.signal.aborted)reject(Error('Indlæsning afbrudt'));else controller.signal.addEventListener('abort',()=>reject(Error('Indlæsning afbrudt')),{once:true})})]);
+  if(run!==serial||!ready||!slides.some(x=>x.id===item.id&&x.billede_sti===item.billede_sti))return;
+  if(temporary){cache.set(item.id,entry);temporary=null;}
+  const img=$('slide'+(front?'A':'B')),old=$('slide'+(front?'B':'A'));
+  img.src=entry.url;img.style.visibility='';img.classList.add('visible');old.classList.remove('visible');front=1-front;current=item;
+  $('groupCaption').textContent=item.team;$('groupCaption').hidden=String(item.task).trim().toLocaleLowerCase('da-DK')!=='gruppebillede';$('teamName').textContent=item.team;$('taskName').textContent=item.task;$('waiting').hidden=true;$('status').textContent='';lastShown=Date.now();controls();
+  // Hold hukommelsesforbruget nede; behold senest viste billeder.
+  cache.delete(item.id);cache.set(item.id,entry);
+  while(cache.size>8){const [id,e]=cache.entries().next().value;cache.delete(id);URL.revokeObjectURL(e.url)}
+ }catch(e){if(run===serial){error(controller.signal.aborted?Error('Billedet tog for lang tid. Vælg billedet igen.'):e);lastShown=Date.now()}}
+ finally{clearTimeout(timer);if(temporary)URL.revokeObjectURL(temporary);if(run===serial){pending=null;active=null}}
+}
 function choose(index,manual=true){
  if(!ready||!slides.length)return;
  if(manual)playing=false;
- clearTimeout(delay);delay=null;serial++;
+ cancel();clearTimeout(delay);delay=null;serial++;
  selected=slides[((index%slides.length)+slides.length)%slides.length];pending=selected;controls();
  if(current?.id===selected.id){pending=null;$('status').textContent='';return}
  const run=serial;
  const load=()=>{delay=null;if(run!==serial)return;const i=slides.findIndex(x=>x.id===selected?.id);if(i>=0)void show(i)};
- if(manual){$('status').textContent='Indlæser valgt billede…';delay=setTimeout(load,200)}else load();
+ if(manual){$('status').textContent='Indlæser valgt billede…';delay=setTimeout(load,100)}else load();
 }
 function move(delta,manual=true){const i=slides.findIndex(x=>x.id===(selected||current)?.id);choose(i<0?0:i+delta,manual)}
-async function refresh(){if(busy)return;busy=true;try{const rows=await rpc('hent_offentligt_slideshow');slides=rows;ready=true;if((current&&!slides.some(x=>x.id===current.id))||(selected&&!slides.some(x=>x.id===selected.id)))clear();controls();if(!current&&!pending&&slides.length)void show(Math.max(0,slides.findIndex(x=>x.id===selected?.id)))}catch(e){ready=false;clear();error(e)}finally{busy=false}}
+async function refresh(){if(busy)return;busy=true;try{const rows=await rpc('hent_offentligt_slideshow');slides=rows;prune();ready=true;if((current&&!slides.some(x=>x.id===current.id))||(selected&&!slides.some(x=>x.id===selected.id)))clear();controls();if(!current&&!pending&&slides.length)void show(Math.max(0,slides.findIndex(x=>x.id===selected?.id)))}catch(e){ready=false;clear();for(const e of cache.values())URL.revokeObjectURL(e.url);cache.clear();error(e)}finally{busy=false}}
 async function ranking(){try{const rows=await rpc('hent_slideshow_rangliste');const list=$('rankingList');list.replaceChildren();if(!rows.length){const p=document.createElement('p');p.className='rank-empty';p.textContent='Venter på afleverede hold…';list.append(p)}rows.forEach((t,i)=>{const row=document.createElement('div');row.className='rank-item';const sec=Number(t.sekunder)||0;for(const [cls,value] of [['rank-place',(i+1)+'.'],['rank-name',t.navn],['rank-points',t.point+' p'],['rank-time',Math.floor(sec/60)+' min '+sec%60+' sek']]){const span=document.createElement('span');span.className=cls;span.textContent=value;row.append(span)}list.append(row)});$('rankingMobile').replaceChildren(...Array.from(list.children,node=>node.cloneNode(true)))}catch(e){error(e)}}
 $('prev').onclick=()=>move(-1);$('next').onclick=()=>move(1);$('play').onclick=()=>{playing=!playing;lastShown=Date.now();controls()};$('seek').oninput=()=>choose(Number($('seek').value)-1);
 document.addEventListener('keydown',e=>{if($('rankingDialog').open||['INPUT','BUTTON'].includes(e.target.tagName))return;if(e.key==='ArrowLeft'||e.key==='ArrowRight'){e.preventDefault();move(e.key==='ArrowLeft'?-1:1)}});
