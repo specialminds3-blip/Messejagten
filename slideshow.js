@@ -72,14 +72,14 @@ function renderRanking(target,rows){
  const place=document.createElement('span');place.className='rank-place';place.textContent=(i+1)+'.';
  const name=document.createElement('span');name.className='rank-name';name.textContent=t.navn;
  const pts=document.createElement('span');pts.className='rank-points';pts.textContent=t.point+' p';
- const time=document.createElement('span');time.className='rank-time';time.textContent=Math.floor(sec/60)+' min '+sec%60+' sek';
+ const time=document.createElement('span');time.className='rank-time';time.textContent=Math.floor(sec/60)+' min '+sec%60+' sek · 💡 '+(t.antal_hints??'–')+' hints';
  row.append(place,name,pts,time);
  const count=slides.filter(x=>x.team===t.navn).length;
  if(count&&rows.filter(x=>x.navn===t.navn).length===1){const btn=document.createElement('button');btn.className='rank-photo';btn.textContent='📷 Se billeder ('+count+')';btn.onclick=()=>openTeam(t.navn);row.append(btn);row.onclick=e=>{if(e.target!==btn)openTeam(t.navn)};row.classList.add('has-photos')}
  fragment.append(row)});target.replaceChildren(fragment);target.scrollTop=top;
 }
 function redrawRanking(){if(!rankRows.length&&rankingSnapshot===null)return;const snapshot=JSON.stringify([rankRows,slides.map(x=>[x.id,x.team])]);if(snapshot===rankingSnapshot)return;renderRanking($('rankingList'),rankRows);renderRanking($('rankingMobile'),rankRows);rankingSnapshot=snapshot;}
-async function ranking(){if(rankingBusy)return;rankingBusy=true;try{const rows=await rpc('hent_slideshow_rangliste');if(!Array.isArray(rows))throw Error('Uventet svar');rankRows=rows;$('openRanking').textContent='🏆 Se rangliste ('+rows.length+')';redrawRanking();}catch(e){console.error('Rangliste:',e);if(!rankRows.length)for(const id of ['rankingList','rankingMobile'])$(id).textContent='Ranglisten kunne ikke hentes: '+e.message}finally{rankingBusy=false}}
+async function ranking(){if(rankingBusy)return;rankingBusy=true;try{const rows=await rpc('hent_slideshow_rangliste_v10');if(!Array.isArray(rows))throw Error('Uventet svar');rankRows=rows;$('openRanking').textContent='🏆 Se rangliste ('+rows.length+')';redrawRanking();}catch(e){console.error('Rangliste:',e);if(!rankRows.length)for(const id of ['rankingList','rankingMobile'])$(id).textContent='Ranglisten kunne ikke hentes: '+e.message}finally{rankingBusy=false}}
 let teamName=null,teamIndex=0,teamPlaying=true,teamAbort=null,teamTimer=null,teamRun=0,teamURL=null;
 const teamItems=()=>slides.filter(x=>x.team===teamName);
 function resetTeam(){clearTimeout(teamTimer);teamAbort?.abort();teamRun++;if(teamURL){URL.revokeObjectURL(teamURL);teamURL=null}$('teamPhoto').removeAttribute('src')}

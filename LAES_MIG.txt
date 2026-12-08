@@ -1,0 +1,8 @@
+MESSEJAGTEN v10.0
+1. Tag backup af GitHub og Supabase.
+2. Kør hele Supabase_v10.sql i Supabase > SQL Editor > New query > Run.
+3. Hvis SQL giver fejl, stop og send fejlbeskeden. Upload ikke frontend endnu.
+4. Upload de ni HTML/CSS/JS-filer til roden af GitHub-repoet. SQL og denne vejledning skal ikke uploades.
+5. Test i et separat testarrangement: opret en opgave med hint og en uden; åbn hint, genindlæs, skift telefon med holdkode, aflever og kontrollér ranglister. Test også foto fra filmrulle.
+Eksisterende data bevares; gamle hold starter med 0 hints. Point- og tidssortering ændres ikke. Ved tvetydigt match på navn og tid vises en streg på offentlige ranglister. Admin bruger hold-id.
+SQL er ikke afprøvet mod den aktive database. De nye funktioner forventer, at de eksisterende RPC'er returnerer tabelrækker, som deres nuværende frontend tyder på. JavaScript er syntakskontrolleret, men ikke integrationstestet.
